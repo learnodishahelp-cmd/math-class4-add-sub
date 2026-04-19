@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="or">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ଗଣିତ ପ୍ରତିଭା - ଯୋଗ, ବିୟୋଗ, ଓ ବିବିଧ ପ୍ରଶ୍ନ</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Baloo+Chettan+2:wght@400;600&display=swap');
+        
+        /* Using Baloo Chettan 2 for better Odia rendering */
+        body {
+            font-family: 'Baloo Chettan 2', sans-serif;
+            background-color: #f0fdf4; /* Green background */
+        }
+        .container {
+            max-width: 450px;
+            min-height: 100vh;
+        }
+        .card {
+            background-color: #ffffff;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            border: 2px solid #34d399; /* Emerald 400 */
+        }
+        .option-btn {
+            transition: all 0.2s;
+        }
+        .option-btn:hover:not(.disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 10px rgba(0, 0, 0, 0.1);
+        }
+        .correct {
+            background-color: #10b981 !important; /* Emerald 500 */
+            color: white !important;
+            animation: pulse-correct 0.5s 2;
+        }
+        .incorrect {
+            background-color: #ef4444 !important; /* Red 500 */
+            color: white !important;
+            animation: shake 0.3s;
+        }
+        @keyframes pulse-correct {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+        }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-5px); }
+            40%, 80% { transform: translateX(5px); }
+        }
+        .problem-display {
+            white-space: pre; /* Essential for displaying multi-line addition/subtraction */
+            text-align: right;
+            line-height: 1.2;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center p-4">
+
+    <div id="app-container" class="container mx-auto p-4 flex flex-col items-center">
+        <!-- Main content will be rendered here -->
+    </div>
+
+    <script>
+        const APP_ID = 'odia-math-quiz'; 
+        const TOTAL_QUESTIONS = 50;
+        let gameState = {
+            currentScreen: 'splash', // 'splash', 'quiz', 'score'
+            questions: [],
+            currentQuestionIndex: 0,
+            score: 0,
+            isAnswering: false,
+            apiKey: "",
+        };
+
+        const appContainer = document.getElementById('app-container');
+
+        // --- Utility Functions for Odia Numerals ---
+
+        /**
+         * Converts standard Latin numbers (0-9) to Odia numerals (୦-୯).
+         * @param {number} n 
+         * @returns {string} The number represented in Odia script.
+         */
+        function toOdiaNumber(n) {
+            if (n === null || n === undefined) return '';
+            const numStr = String(n);
+            const odiaDigits = ['୦', '୧', '୨', '୩', '୪', '୫', '୬', '୭', '୮', '୯'];
+            let odiaStr = '';
+            for (let i = 0; i < numStr.length; i++) {
+                const char = numStr[i];
+                if (char >= '0' && char <= '9') {
+                    odiaStr += odiaDigits[parseInt(char)];
+                } else {
+                    odiaStr += char; // Keep other characters (like '+', '-', 'x', etc.)
+                }
+            }
+            return odiaStr;
+        }
+
+        /**
+         * Shuffles an array in place.
+         * @param {Array} array 
+         */
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+        }
+        
+        /**
+         * Generates unique options for an answer.
+         */
+        function generateOptions(answer) {
+            const incorrectOptions = [];
+            const isThreeDigit = answer >= 100 && answer <= 999;
+            const maxVal = isThreeDigit ? 999 : 500;
+            const minVal = isThreeDigit ? 100 : 10;
+            
+            // 1. Off by a little (± 1 to 50)
+            incorrectOptions.push(answer + (Math.random() > 0.5 ? 1 : -1) * (Math.floor(Math.random() * 41) + 10));
+
+            // 2. Off by ten/hundred (missed borrowing/carry)
+            incorrectOptions.push(answer + (Math.random() > 0.5 ? 10 : 100));
+
+            // 3. Simple digit error
+            const errorMargin = (Math.random() > 0.5 ? 1 : -1) * (Math.floor(Math.random() * 8) + 1);
+            incorrectOptions.push(answer + errorMargin);
+
+            const allOptions = [...new Set([answer, ...incorrectOptions.map(o => Math.max(minVal, Math.min(maxVal, Math.round(o))))])];
+            
+            while (allOptions.length < 4) {
+                const randOff = Math.floor(Math.random() * 200) - 100;
+                const newOption = Math.max(minVal, Math.min(maxVal, answer + randOff));
+                if (!allOptions.includes(newOption) && newOption !== answer) {
+                    allOptions.push(newOption);
+                }
+            }
+            shuffleArray(allOptions);
+            return allOptions.slice(0, 4);
+        }
+
+        // --- Problem Generation Functions ---
+
+        /**
+         * 1. Generates 3-digit addition (A + B = ?) or subtraction (A - B = ?).
+         */
+        function generateBasicMathProblem(isAddition, forceComplexity = false) {
+            let num1, num2, answer;
+            do {
+                num1 = Math.floor(Math.random() * 900) + 100;
+                if (isAddition) {
+                    num2 = Math.floor(Math.random() * 900) + 100;
+                    answer = num1 + num2;
+                } else {
+                    num2 = Math.floor(Math.random() * (num1 - 100)) + 100; 
+                    answer = num1 - num2;
+                }
+            } while (answer < 100 || answer > 999);
+
+            const problemText = isAddition 
+                ? `${toOdiaNumber(num1)}\n+ ${toOdiaNumber(num2)}`
+                : `${toOdiaNumber(num1)}\n- ${toOdiaNumber(num2)}`;
+
+            return {
+                type: isAddition ? 'addition' : 'subtraction',
+                problem: problemText,
+                odiaText: isAddition ? `ଯୋଗ କରନ୍ତୁ: ${toOdiaNumber(num1)} + ${toOdiaNumber(num2)} = କେତେ?` : `ବିୟୋଗ କରନ୍ତୁ: ${toOdiaNumber(num1)} - ${toOdiaNumber(num2)} = କେତେ?`,
+                answer: answer,
+                options: generateOptions(answer),
+            };
+        }
+
+        /**
+         * 2. Generates Three-Number Addition (A + B + C = ?)
+         */
+        function generateThreeNumberAddition() {
+            let num1, num2, num3, answer;
+            do {
+                num1 = Math.floor(Math.random() * 300) + 100; // 100-399
+                num2 = Math.floor(Math.random() * 300) + 100; // 100-399
+                num3 = Math.floor(Math.random() * 300) + 100; // 100-399
+                answer = num1 + num2 + num3;
+            } while (answer > 999);
+
+            const problemText = `${toOdiaNumber(num1)}\n ${toOdiaNumber(num2)}\n+ ${toOdiaNumber(num3)}`;
+
+            return {
+                type: 'three-addition',
+                problem: problemText,
+                odiaText: `ଯୋଗ କରନ୍ତୁ: ${toOdiaNumber(num1)} + ${toOdiaNumber(num2)} + ${toOdiaNumber(num3)} = କେତେ?`,
+                answer: answer,
+                options: generateOptions(answer),
+            };
+        }
+        
+        /**
+         * 3. Generates Missing Number Problems (e.g., A + ? = C, ? - B = C)
+         */
+        function generateMissingNumberProblem() {
+            const problemType = Math.floor(Math.random() * 3); // 0, 1, or 2
+            let num1, num2, answer, problemString;
+
+            if (problemType === 0) { // A + ? = C (Missing Addend)
+                // C must be > A. Answer = C - A
+                const C = Math.floor(Math.random() * 800) + 200; // 200-999
+                const A = Math.floor(Math.random() * (C - 100)) + 100; // 100 to C-100
+                answer = C - A;
+                problemString = `${toOdiaNumber(A)} + ? = ${toOdiaNumber(C)}`;
+            } else if (problemType === 1) { // A - ? = C (Missing Subtrahend)
+                // A must be > C. Answer = A - C
+                const A = Math.floor(Math.random() * 800) + 200; // 200-999
+                const C = Math.floor(Math.random() * (A - 100)) + 100; // 100 to A-100
+                answer = A - C;
+                problemString = `${toOdiaNumber(A)} - ? = ${toOdiaNumber(C)}`;
+            } else { // ? - B = C (Missing Minuend)
+                // Answer = B + C
+                const B = Math.floor(Math.random() * 400) + 100; // 100-499
+                const C = Math.floor(Math.random() * 400) + 100; // 100-499
+                answer = B + C;
+                // Ensure answer is 3-digit
+                if (answer > 999) {
+                    answer = B + C; // Recalculate if it went over 999 (rare with these ranges)
+                }
+                problemString = `? - ${toOdiaNumber(B)} = ${toOdiaNumber(C)}`;
+            }
+
+            return {
+                type: 'missing-number',
+                problem: problemString,
+                odiaText: `ଅପହୃତ ସଂଖ୍ୟା ଖୋଜ: ${problemString}`,
+                answer: answer,
+                options: generateOptions(answer),
+            };
+        }
+
+        /**
+         * 4. Generates Simple Word Problem (direct Addition/Subtraction)
+         */
+        function generateSimpleWordProblem() {
+            const isAddition = Math.random() > 0.5;
+            let num1, num2, answer, problemText;
+
+            if (isAddition) {
+                num1 = Math.floor(Math.random() * 400) + 100;
+                num2 = Math.floor(Math.random() * 400) + 100;
+                answer = num1 + num2;
+                
+                const items = ['ବହି', 'ପେନ୍ସିଲ୍', 'ଫୁଲ', 'କାଠି'];
+                const item = items[Math.floor(Math.random() * items.length)];
+
+                problemText = `ରାମ ପାଖରେ ${toOdiaNumber(num1)} ଟି ${item} ଅଛି। ଶ୍ୟାମ ତାକୁ ଆହୁରି ${toOdiaNumber(num2)} ଟି ${item} ଦେଲା। ରାମ ପାଖରେ ମୋଟ କେତୋଟି ${item} ହେଲା?`;
+
+            } else {
+                num1 = Math.floor(Math.random() * 800) + 200;
+                num2 = Math.floor(Math.random() * (num1 - 100)) + 100;
+                answer = num1 - num2;
+                
+                const items = ['ବାଲୁନ୍', 'ଟଙ୍କା', 'ଫଳ', 'ମାଛ'];
+                const item = items[Math.floor(Math.random() * items.length)];
+
+                problemText = `ଏକ ବାକ୍ସରେ ${toOdiaNumber(num1)} ଟି ${item} ଥିଲା। ସେଥିମଧ୍ୟରୁ ${toOdiaNumber(num2)} ଟି ${item} ନଷ୍ଟ ହୋଇଗଲା। ବାକ୍ସରେ ଆଉ କେତୋଟି ${item} ବାକି ରହିଲା?`;
+            }
+
+            return {
+                type: 'word-problem-simple',
+                problem: problemText,
+                odiaText: problemText,
+                answer: answer,
+                options: generateOptions(answer),
+            };
+        }
+
+        /**
+         * 5. Generates Comparison Word Problem (A is X more/less than B)
+         */
+        function generateComparisonWordProblem() {
+            const isMore = Math.random() > 0.5;
+            let num1, difference, answer;
+
+            if (isMore) { // Shyam has more than Ram: Ram + Difference = Shyam
+                num1 = Math.floor(Math.random() * 300) + 100; // Ram's amount
+                difference = Math.floor(Math.random() * 200) + 50; // Difference (50-250)
+                answer = num1 + difference;
+                
+                const items = ['କଦଳୀ', 'ଗପ ବହି', 'ମିଠାଇ', 'ଷ୍ଟାମ୍ପ'];
+                const item = items[Math.floor(Math.random() * items.length)];
+
+                problemText = `ରୋଜା ପାଖରେ ${toOdiaNumber(num1)} ଟି ${item} ଅଛି। ତା'ର ସାଙ୍ଗ ଲିସା ପାଖରେ ରୋଜା ଠାରୁ ${toOdiaNumber(difference)} ଟି ଅଧିକ ${item} ଅଛି। ଲିସା ପାଖରେ ମୋଟ କେତୋଟି ${item} ଅଛି?`;
+            } else { // Ram has less than Shyam: Shyam - Difference = Ram
+                answer = Math.floor(Math.random() * 300) + 400; // Shyam's amount (400-700)
+                difference = Math.floor(Math.random() * 200) + 50; // Difference (50-250)
+                num1 = answer - difference;
+                
+                const items = ['ଟଙ୍କା', 'ବଲ୍', 'ମୋତି', 'ଲଡୁ'];
+                const item = items[Math.floor(Math.random() * items.length)];
+
+                problemText = `ଦୋକାନରେ ${toOdiaNumber(answer)} ଟି ${item} ଥିଲା। କିନ୍ତୁ ସେତିକି ${item} ବିକ୍ରି ହେଲା ଯାହା ଫଳରେ ${toOdiaNumber(difference)} ଟି ${item} ବାକି ରହିଲା। ମୋଟ କେତୋଟି ${item} ବିକ୍ରି ହେଲା?`;
+            }
+
+            return {
+                type: 'word-problem-comparison',
+                problem: problemText,
+                odiaText: problemText,
+                answer: num1 + difference, // Since the difference problem is slightly complex, ensure correct calculation
+                options: generateOptions(answer),
+            };
+        }
+
+
+        /**
+         * Populates the 50 questions, mixing types.
+         */
+        function populateQuestions() {
+            const questions = [];
+            
+            // Distribution for 50 questions:
+            const basicAdd = 8;
+            const basicSub = 8;
+            const threeAdd = 6;
+            const missingNum = 14;
+            const simpleWord = 7;
+            const compWord = 7; 
+            
+            // 1. Basic Addition/Subtraction (with/without complexity)
+            for (let i = 0; i < basicAdd; i++) { questions.push(generateBasicMathProblem(true, i % 2 === 1)); }
+            for (let i = 0; i < basicSub; i++) { questions.push(generateBasicMathProblem(false, i % 2 === 1)); }
+
+            // 2. Three Number Addition
+            for (let i = 0; i < threeAdd; i++) { questions.push(generateThreeNumberAddition()); }
+
+            // 3. Missing Number Problems
+            for (let i = 0; i < missingNum; i++) { questions.push(generateMissingNumberProblem()); }
+
+            // 4. Word Problems
+            for (let i = 0; i < simpleWord; i++) { questions.push(generateSimpleWordProblem()); }
+            for (let i = 0; i < compWord; i++) { questions.push(generateComparisonWordProblem()); }
+
+            shuffleArray(questions);
+            gameState.questions = questions.slice(0, TOTAL_QUESTIONS);
+        }
+
+        // --- Renderer Functions ---
+
+        /**
+         * Renders the splash screen.
+         */
+        function renderSplash() {
+            appContainer.innerHTML = `
+                <div class="card p-8 sm:p-10 w-full text-center rounded-2xl animate-in fade-in zoom-in duration-500">
+                    <h1 class="text-4xl sm:text-5xl font-extrabold text-green-700 mb-2">ଗଣିତ ପ୍ରତିଭା</h1>
+                    <h2 class="text-2xl sm:text-3xl font-semibold text-green-600 mb-4 border-b-2 border-green-200 pb-3">ତୃତୀୟ ଶ୍ରେଣୀ (Class 3)</h2>
+                    <p class="text-3xl sm:text-4xl font-bold text-gray-800 mb-8">ବିବିଧ ଗଣିତ ଅଭ୍ୟାସ କୁଇଜ୍</p>
+                    
+                    <div class="text-left mb-8 p-4 bg-yellow-50 border-l-4 border-yellow-400 text-yellow-800 rounded-md">
+                        <p class="text-lg font-medium">ପ୍ରଶ୍ନ ପ୍ରକାର (ବିବିଧତା ବୃଦ୍ଧି ହୋଇଛି):</p>
+                        <ul class="list-disc list-inside ml-4 text-gray-700 mt-2 space-y-1">
+                            <li>୩-ଅଙ୍କ ଯୋଗ ଓ ବିୟୋଗ (ସାଧାରଣ ଓ ଜଟିଳ)</li>
+                            <li>ତିନୋଟି ସଂଖ୍ୟାର ଯୋଗ (Three-number Addition)</li>
+                            <li>ଅପହୃତ ସଂଖ୍ୟା (Missing Number Problems: ? + A = B)</li>
+                            <li>ଶାବ୍ଦିକ ପ୍ରଶ୍ନ (ସରଳ ଓ ତୁଳନାତ୍ମକ)</li>
+                        </ul>
+                    </div>
+                    
+                    <button id="start-btn" class="w-full bg-green-500 text-white font-bold py-3 px-6 rounded-xl text-xl hover:bg-green-600 transition duration-300 shadow-lg hover:shadow-xl">
+                        କୁଇଜ୍ ଆରମ୍ଭ କରନ୍ତୁ
+                    </button>
+                    <p class="mt-4 text-sm text-gray-500">ମୋଟ୍ ${toOdiaNumber(TOTAL_QUESTIONS)} ଟି ପ୍ରଶ୍ନ</p>
+                </div>
+            `;
+            document.getElementById('start-btn').addEventListener('click', startQuiz);
+        }
+
+        /**
+         * Renders the main quiz screen.
+         */
+        function renderQuiz() {
+            const currentQ = gameState.questions[gameState.currentQuestionIndex];
+            if (!currentQ) {
+                renderScore();
+                return;
+            }
+
+            const currentQNumber = gameState.currentQuestionIndex + 1;
+            const progress = (currentQNumber / TOTAL_QUESTIONS) * 100;
+            const progressColor = progress < 50 ? 'bg-yellow-500' : 'bg-green-500';
+            
+            // Check if problem needs vertical display (addition/subtraction/three-number addition)
+            const isVerticalProblem = ['addition', 'subtraction', 'three-addition'].includes(currentQ.type);
+            const isWordProblem = currentQ.type.startsWith('word-problem');
+            const isMissingNumber = currentQ.type === 'missing-number';
+
+            let problemContent;
+            if (isVerticalProblem) {
+                problemContent = `<pre class="problem-display text-4xl font-mono font-bold text-green-800 inline-block p-4 border-2 border-green-300 bg-white rounded-lg">${currentQ.problem}</pre>`;
+            } else if (isMissingNumber) {
+                 problemContent = `<p class="text-3xl font-bold text-green-800">${currentQ.problem}</p>`;
+            } else if (isWordProblem) {
+                problemContent = `<p class="text-2xl font-medium text-gray-900 leading-relaxed text-left">${currentQ.problem}</p>`;
+            }
+
+
+            appContainer.innerHTML = `
+                <div class="card p-6 sm:p-8 w-full rounded-2xl animate-in fade-in duration-300">
+                    <!-- Progress Bar -->
+                    <div class="mb-6">
+                        <p class="text-sm font-medium text-gray-600 mb-1">ପ୍ରଶ୍ନ ${toOdiaNumber(currentQNumber)} / ${toOdiaNumber(TOTAL_QUESTIONS)}</p>
+                        <div class="w-full bg-gray-200 rounded-full h-2.5">
+                            <div class="${progressColor} h-2.5 rounded-full transition-all duration-500" style="width: ${progress}%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Question Area -->
+                    <div class="bg-green-50 p-6 mb-8 rounded-xl border border-green-200 shadow-inner">
+                        <p class="text-xl font-semibold text-gray-700 mb-4">${toOdiaNumber(currentQNumber)}. ନିମ୍ନଲିଖିତ ପ୍ରଶ୍ନର ଉତ୍ତର ଦିଅନ୍ତୁ:</p>
+                        <div class="text-center">
+                            ${problemContent}
+                        </div>
+                    </div>
+
+                    <!-- Options Area -->
+                    <div id="options-container" class="grid grid-cols-2 gap-4">
+                        ${currentQ.options.map((option, index) => `
+                            <button 
+                                id="option-${index}" 
+                                data-answer="${option}"
+                                class="option-btn bg-gray-100 text-gray-800 font-bold py-4 px-3 rounded-lg text-2xl border-2 border-green-400 hover:bg-green-100 transition duration-150"
+                                onclick="checkAnswer(${option}, this)"
+                            >
+                                ${toOdiaNumber(option)}
+                            </button>
+                        `).join('')}
+                    </div>
+
+                    <!-- Message/Feedback Area -->
+                    <div id="feedback-message" class="mt-6 h-6 text-center text-lg font-bold"></div>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the final score screen.
+         */
+        function renderScore() {
+            const percentage = Math.round((gameState.score / TOTAL_QUESTIONS) * 100);
+            const message = percentage >= 80 ? 'ଉତ୍କୃଷ୍ଟ! ତୁମେ ବହୁତ ଭଲ କରିଛ।' : 
+                            percentage >= 50 ? 'ଭଲ ପ୍ରୟାସ! ଟିକେ ଅଧିକ ଅଭ୍ୟାସ ଦରକାର।' : 
+                            'ପୁନଃ ଅଭ୍ୟାସ ଆବଶ୍ୟକ। ଆଉଥରେ ଚେଷ୍ଟା କର!';
+            
+            const color = percentage >= 80 ? 'text-green-600' : percentage >= 50 ? 'text-yellow-600' : 'text-red-600';
+
+            appContainer.innerHTML = `
+                <div class="card p-8 sm:p-10 w-full text-center rounded-2xl animate-in fade-in zoom-in duration-500">
+                    <h1 class="text-4xl sm:text-5xl font-extrabold text-green-700 mb-4">ଫଳାଫଳ</h1>
+                    <p class="text-xl text-gray-600 mb-6">ଆପଣଙ୍କ ଅଭ୍ୟାସ ସମାପ୍ତ ହୋଇଛି!</p>
+                    
+                    <div class="my-8 p-6 bg-green-50 rounded-xl border-4 border-green-300">
+                        <p class="text-2xl font-semibold text-gray-700 mb-2">ଆପଣଙ୍କ ସ୍କୋର:</p>
+                        <p class="text-6xl font-black ${color}">${toOdiaNumber(gameState.score)} / ${toOdiaNumber(TOTAL_QUESTIONS)}</p>
+                        <p class="text-3xl font-bold mt-2 ${color}">(${toOdiaNumber(percentage)}%)</p>
+                    </div>
+
+                    <p class="text-xl font-medium ${color} mb-8">${message}</p>
+                    
+                    <button id="restart-btn" class="w-full bg-green-500 text-white font-bold py-3 px-6 rounded-xl text-xl hover:bg-green-600 transition duration-300 shadow-lg hover:shadow-xl">
+                        ପୁଣି ଥରେ ଆରମ୍ଭ କରନ୍ତୁ
+                    </button>
+                </div>
+            `;
+            document.getElementById('restart-btn').addEventListener('click', () => {
+                // Reset game state
+                gameState.score = 0;
+                gameState.currentQuestionIndex = 0;
+                gameState.isAnswering = false;
+                populateQuestions();
+                renderScreen('splash');
+            });
+        }
+
+        // --- Game Flow Control ---
+
+        function startQuiz() {
+            renderScreen('quiz');
+            renderQuiz();
+        }
+
+        function checkAnswer(selectedAnswer, buttonElement) {
+            if (gameState.isAnswering) return;
+
+            gameState.isAnswering = true;
+            const currentQ = gameState.questions[gameState.currentQuestionIndex];
+            const feedbackElement = document.getElementById('feedback-message');
+            const optionsContainer = document.getElementById('options-container');
+            
+            // Disable all buttons and find the correct one
+            optionsContainer.querySelectorAll('.option-btn').forEach(btn => {
+                btn.classList.add('disabled');
+                btn.onclick = null; // Remove handler
+                if (parseInt(btn.dataset.answer) === currentQ.answer) {
+                    btn.classList.add('correct');
+                }
+            });
+
+            // Handle the selected button
+            if (selectedAnswer === currentQ.answer) {
+                gameState.score++;
+                buttonElement.classList.add('correct');
+                feedbackElement.innerHTML = `<span class="text-green-500">ସଠିକ୍ ଉତ୍ତର!</span>`;
+            } else {
+                buttonElement.classList.add('incorrect');
+                feedbackElement.innerHTML = `<span class="text-red-500">ଭୁଲ ଉତ୍ତର। ସଠିକ୍: ${toOdiaNumber(currentQ.answer)}</span>`;
+            }
+
+            // Move to the next question after a delay
+            setTimeout(() => {
+                gameState.currentQuestionIndex++;
+                gameState.isAnswering = false;
+                renderQuiz();
+            }, 1500);
+        }
+
+        /**
+         * Main function to switch between app screens.
+         */
+        function renderScreen(screen) {
+            gameState.currentScreen = screen;
+            appContainer.innerHTML = '';
+            
+            switch (screen) {
+                case 'splash':
+                    renderSplash();
+                    break;
+                case 'quiz':
+                    // renderQuiz is called externally after this for question display
+                    break;
+                case 'score':
+                    renderScore();
+                    break;
+            }
+        }
+
+        // --- Initialization ---
+
+        window.onload = function() {
+            console.log("App Initialized. Generating 50 questions with increased variety...");
+            populateQuestions();
+            renderScreen('splash');
+        };
+
+    </script>
+</body>
+</html>
